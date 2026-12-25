@@ -10,6 +10,7 @@ var camera: Camera3D
 var status_label: Label
 var hint_label: Label
 var hidden := false
+var hidden_time := 0.0
 var game_over := false
 var elapsed := 0.0
 var exit_area: Vector3 = Vector3(0, 0, -14)
@@ -29,7 +30,13 @@ func _process(delta: float) -> void:
 	if game_over:
 		return
 	elapsed += delta
-	if not hidden:
+	if hidden:
+		hidden_time += delta
+		if hidden_time >= 5.5:
+			hidden = false
+			player.visible = true
+			_show_message("The monster moved away. Keep going!")
+	else:
 		monster.global_position = monster.global_position.move_toward(
 			Vector3(player.global_position.x, 0.0, player.global_position.z),
 			MONSTER_SPEED * delta
@@ -39,10 +46,6 @@ func _process(delta: float) -> void:
 			_end_game(false)
 	if player.global_position.distance_to(exit_area) < 2.0:
 		_end_game(true)
-	if hidden and monster.global_position.distance_to(player.global_position) > 2.0:
-		hidden = false
-		player.visible = true
-		_show_message("You left the hiding place.")
 
 func _physics_process(_delta: float) -> void:
 	if game_over:
@@ -259,6 +262,7 @@ func _try_hide() -> void:
 			nearest = min(nearest, player.global_position.distance_to(node.global_position))
 	if nearest < 3.0:
 		hidden = true
+		hidden_time = 0.0
 		player.visible = false
 		_show_message("Hidden! Wait for the monster to pass.")
 	else:
