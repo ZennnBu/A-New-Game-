@@ -1,0 +1,106 @@
+name: Build Unreal Engine Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'ViewingGame_UE5.zip'
+      - '.github/workflows/build-android-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    # Requires a self-hosted Linux runner with Unreal Engine 5 and the
+    # Android SDK/NDK configured in the Unreal Engine installation.
+    runs-on: [self-hosted, linux, x64, unreal-engine, android]
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify source ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f ViewingGame_UE5.zip || {
+            echo "::error::ViewingGame_UE5.zip was not found in the repository root."
+            exit 1
+          }
+          command -v unzip >/dev/null || {
+            echo "::error::unzip is required on the runner."
+            exit 1
+          }
+
+      - name: Extract project ZIP automatically
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/unreal-project"
+          unzip -q ViewingGame_UE5.zip -d "$RUNNER_TEMP/unreal-project"
+          PROJECT_FILE="$(find "$RUNNER_TEMP/unreal-project" -type f -name '*.uproject' -print -quit)"
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "::error::No .uproject file was found inside ViewingGame_UE5.zip."
+            exit 1
+          fi
+          echo "PROJECT_FILE=$PROJECT_FILE" >> "$GITHUB_ENV"
+          echo "PROJECT_DIR=$(dirname "$PROJECT_FILE")" >> "$GITHUB_ENV"
+          echo "Found Unreal project: $PROJECT_FILE"
+
+      - name: Validate Unreal Engine and Android toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${UE_ROOT:-}" ] || [ ! -x "$UE_ROOT/Engine/Build/BatchFiles/RunUAT.sh" ]; then
+            echo "::error::Set UE_ROOT on the self-hosted runner to the installed Unreal Engine 5 directory."
+            exit 1
+          fi
+          "$UE_ROOT/Engine/Build/BatchFiles/RunUAT.sh" -List
+          if [ -z "${ANDROID_HOME:-}" ] && [ -z "${ANDROID_SDK_ROOT:-}" ]; then
+            echo "::error::Configure ANDROID_HOME or ANDROID_SDK_ROOT on the runner."
+            exit 1
+          fi
+
+      - name: Build, cook, package and archive Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/apk-output"
+          "$UE_ROOT/Engine/Build/BatchFiles/RunUAT.sh" BuildCookRun \
+            -project="$PROJECT_FILE" \
+            -noP4 \
+            -platform=Android \
+            -clientconfig=Shipping \
+            -build \
+            -cook \
+            -stage \
+            -pak \
+            -package \
+            -archive \
+            -archivedirectory="$GITHUB_WORKSPACE/apk-output" \
+            -utf8output
+
+      - name: Find generated APK
+        id: apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_PATH="$(find "$GITHUB_WORKSPACE/apk-output" "$PROJECT_DIR/Saved/StagedBuilds" -type f -iname '*.apk' -print -quit 2>/dev/null || true)"
+          if [ -z "$APK_PATH" ]; then
+            echo "::error::The Unreal build finished without producing an APK. Check the Android packaging settings and build log."
+            exit 1
+          fi
+          echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          echo "APK created: $APK_PATH"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ViewingGame-Android-APK
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+          retention-days: 14
